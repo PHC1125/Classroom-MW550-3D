@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Classroom MW 550 — Interactive 3D Walkthrough</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="webgl-canvas"></canvas>
+
+    <!-- Initial Loading Overlay -->
+    <div id="loading-overlay">
+      <div class="loading-card">
+        <div class="loading-badge">HKU 3D ENVIRONMENT</div>
+        <h1>Classroom MW 550</h1>
+        <p class="loading-sub">Loading Cycles-baked 3D scene &amp; Principled BSDF lightmaps...</p>
+        <div class="progress-track">
+          <div id="progress-fill"></div>
+        </div>
+        <div id="progress-text">0%</div>
+      </div>
+    </div>
+
+    <!-- Non-blocking Scene Switch Toast -->
+    <div id="scene-toast" class="glass-panel scene-toast hidden">
+      <div class="spinner"></div>
+      <span id="scene-toast-text">Loading scene...</span>
+    </div>
+
+    <!-- Center Crosshair (shown in Pointer Lock mode) -->
+    <div id="crosshair" class="hidden"></div>
+
+    <!-- Main HUD -->
+    <div id="hud">
+      <!-- Top Left Brand & Object Inspector -->
+      <div class="top-left">
+        <div class="glass-panel brand-panel">
+          <div class="brand-dot"></div>
+          <div>
+            <div class="brand-title">Classroom MW 550</div>
+            <div id="brand-meta" class="brand-meta">MEDD 8860 &bull; All Lights On</div>
+          </div>
+        </div>
+        <div id="inspect-pill" class="glass-panel inspect-pill hidden">
+          <span class="inspect-label">Inspecting</span>
+          <span id="inspect-name">—</span>
+        </div>
+      </div>
+
+      <!-- Top Center Scene Switcher, Display Mode Switcher & Auto-Pan -->
+      <div class="top-center">
+        <div class="glass-panel scene-bar" role="group" aria-label="Classroom Scene">
+          <span class="bar-label">SCENE (L)</span>
+          <button class="scene-btn" data-scene-id="empty" title="Original empty classroom">Empty</button>
+          <button class="scene-btn active" data-scene-id="all_on" title="Slides & whiteboards — all ceiling lights ON">All Lights On</button>
+          <button class="scene-btn" data-scene-id="front_off" title="Slides & whiteboards — first row of lights OFF">Front Row Off</button>
+        </div>
+
+        <div class="top-center-row">
+          <div class="glass-panel render-mode-bar" role="group" aria-label="Render Mode">
+            <button class="mode-btn active" data-render-mode="baked" title="Baked Cycles GI (M to cycle)">Baked</button>
+            <button class="mode-btn" data-render-mode="unlit" title="Flat Unlit Colors (M to cycle)">Unlit</button>
+            <button class="mode-btn" data-render-mode="wireframe" title="3D Mesh Wireframe (M to cycle)">Wireframe</button>
+            <button class="mode-btn" data-render-mode="random" title="Random Color per Object (M to cycle)">Random</button>
+          </div>
+          <button id="btn-auto" class="glass-btn auto-btn" title="Toggle Automatic Camera Pan (P)">
+            <span class="auto-dot"></span>Auto Pan (P)
+          </button>
+        </div>
+      </div>
+
+      <!-- Top Right Minimap & Mode Toggles -->
+      <div class="top-right">
+        <div class="glass-panel minimap-panel">
+          <div class="minimap-header">
+            <span>FLOORPLAN</span>
+            <span id="mode-badge" class="mode-badge">WALK</span>
+          </div>
+          <canvas id="minimap" width="168" height="196"></canvas>
+        </div>
+        <div class="quick-actions">
+          <button id="btn-mode" class="glass-btn" title="Toggle Walk / Free-Fly (F)">Fly Mode (F)</button>
+          <button id="btn-height" class="glass-btn" title="Toggle Stand / Sit Height (C)">Sit (C)</button>
+          <button id="btn-hud" class="glass-btn" title="Toggle HUD (H)">Hide UI (H)</button>
+        </div>
+      </div>
+
+      <!-- Bottom Left Controls & Live WASD Indicator -->
+      <div class="bottom-left glass-panel controls-panel">
+        <div class="wasd-grid">
+          <div></div>
+          <div class="keycap" data-key="KeyW">W</div>
+          <div></div>
+          <div class="keycap" data-key="KeyA">A</div>
+          <div class="keycap" data-key="KeyS">S</div>
+          <div class="keycap" data-key="KeyD">D</div>
+        </div>
+        <div class="controls-copy">
+          <div><strong>WASD / Arrows</strong> Move &bull; <strong>Shift</strong> Sprint &bull; <strong>P</strong> Auto Pan</div>
+          <div><strong>Click / Drag</strong> Look &bull; <strong>L</strong> Scene &bull; <strong>M</strong> Shading</div>
+          <div id="fly-hint" class="muted"><strong>C</strong> Sit/Stand &bull; <strong>F</strong> Free-Fly &bull; <strong>1–5</strong> Views</div>
+        </div>
+      </div>
+
+      <!-- Bottom Right Camera Viewpoints -->
+      <div class="bottom-right glass-panel presets-panel">
+        <button class="preset-btn active" data-preset="0"><span class="pnum">1</span>Back-Left</button>
+        <button class="preset-btn" data-preset="1"><span class="pnum">2</span>Glass Wall</button>
+        <button class="preset-btn" data-preset="2"><span class="pnum">3</span>Front-Right</button>
+        <button class="preset-btn" data-preset="3"><span class="pnum">4</span>Seating</button>
+        <button class="preset-btn" data-preset="4"><span class="pnum">5</span>Podium POV</button>
+      </div>
+    </div>
+
+    <!-- Minimal floating unhide button when HUD hidden -->
+    <button id="btn-show-hud" class="glass-btn show-hud-btn hidden">Show UI (H)</button>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

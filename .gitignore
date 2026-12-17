@@ -1,0 +1,19 @@
+# Dependencies & build output
+web/node_modules/
+web/dist/
+
+# Python / OS caches
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+
+# Blender backup & temporary files
+*.blend1
+*.blend2
+*_baked.blend
+baked_maps/
+baked_maps_slides_all_on/
+baked_maps_slides_front_off/
+renders/preview/
+*_log.txt
