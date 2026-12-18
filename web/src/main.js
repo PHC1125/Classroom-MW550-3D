@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 
 // ============================================================================
-// Scene Variants (All 3 Baked Classroom Versions)
+// Scene Variants: Empty Classroom + Interactive 16-State MEDD 8860 Classroom
 // ============================================================================
 const SCENES = {
   empty: {
@@ -11,21 +11,41 @@ const SCENES = {
     label: 'Empty Classroom',
     meta: 'Empty Classroom • All Lights On',
     url: './models/classroom_mw550.glb',
+    interactiveLights: false,
   },
-  all_on: {
-    id: 'all_on',
-    label: 'All Lights On',
+  interactive: {
+    id: 'interactive',
+    label: 'MEDD 8860',
     meta: 'MEDD 8860 • All Lights On',
-    url: './models/classroom_mw550_slides_all_on.glb',
-  },
-  front_off: {
-    id: 'front_off',
-    label: 'Front Row Off',
-    meta: 'MEDD 8860 • First Row Lights Off',
-    url: './models/classroom_mw550_slides_front_off.glb',
+    url: './models/classroom_mw550_interactive.glb',
+    interactiveLights: true,
   },
 };
-const SCENE_ORDER = ['empty', 'all_on', 'front_off'];
+const SCENE_ORDER = ['empty', 'interactive'];
+
+// Ceiling troffer row positions (4 rows front-to-back, 3 troffers each) for minimap
+const TROFFER_ROWS_POS = [
+  [
+    { x: -2.0, z: -8.7 },
+    { x: 0.4, z: -8.7 },
+    { x: 2.8, z: -8.7 },
+  ],
+  [
+    { x: -2.0, z: -6.3 },
+    { x: 0.4, z: -6.3 },
+    { x: 2.8, z: -6.3 },
+  ],
+  [
+    { x: -2.0, z: -3.9 },
+    { x: 0.4, z: -3.9 },
+    { x: 2.8, z: -3.9 },
+  ],
+  [
+    { x: -2.0, z: -1.5 },
+    { x: 0.4, z: -1.5 },
+    { x: 2.8, z: -1.5 },
+  ],
+];
 
 // ============================================================================
 // Camera Presets (Three.js Y-up coordinates matching Blender export_yup=True)
@@ -58,7 +78,6 @@ const PRESETS = [
   },
 ];
 
-// Smooth closed-loop cinematic Auto-Pan camera & look-target curves inside open aisles
 const AUTO_POS_CURVE = new THREE.CatmullRomCurve3(
   [
     new THREE.Vector3(-2.45, 1.56, -0.85),
@@ -90,7 +109,7 @@ const AUTO_TARGET_CURVE = new THREE.CatmullRomCurve3(
 const RENDER_MODES = ['baked', 'unlit', 'wireframe', 'random'];
 
 // ============================================================================
-// Scene, Camera & Renderer Setup
+// Scene, Camera & Renderer Setup (AgX matches Blender Cycles output)
 // ============================================================================
 const canvas = document.getElementById('webgl-canvas');
 const renderer = new THREE.WebGLRenderer({
@@ -101,7 +120,8 @@ const renderer = new THREE.WebGLRenderer({
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.NoToneMapping;
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.toneMappingExposure = Math.pow(2, -0.02);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x141820);
@@ -125,7 +145,7 @@ dirLight2.position.set(-3.5, 3.0, -7.5);
 scene.add(dirLight2);
 
 // ============================================================================
-// First-Person Navigation & Display State
+// First-Person Navigation & Interactive Light State
 // ============================================================================
 const STAND_HEIGHT = 1.58;
 const SIT_HEIGHT = 1.12;
@@ -150,7 +170,17 @@ const nav = {
   lastPointerY: 0,
   transition: null,
   renderMode: 'baked',
-  activeSceneId: 'all_on',
+  activeSceneId: 'interactive',
+  lightRows: [true, true, true, true],
+  lightWeights: [1.0, 1.0, 1.0, 1.0],
+};
+
+// Shared uniforms updated smoothly every frame for all 7 interactive atlas shaders
+const sharedRowUniforms = {
+  uW1: { value: 1.0 },
+  uW2: { value: 1.0 },
+  uW3: { value: 1.0 },
+  uW4: { value: 1.0 },
 };
 
 function lookAtTarget(pos, target) {
@@ -199,6 +229,67 @@ function transitionToPreset(index) {
 lookAtTarget(PRESETS[0].pos, PRESETS[0].target);
 
 // ============================================================================
+// Additive Cycles Light-Group Shader Material (16 Exact Lighting Combinations)
+// ============================================================================
+const LIGHTMAP_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const LIGHTMAP_FRAG = /* glsl */ `
+  uniform sampler2D tBase;
+  uniform sampler2D tRow1;
+  uniform sampler2D tRow2;
+  uniform sampler2D tRow3;
+  uniform sampler2D tRow4;
+  uniform float uW1;
+  uniform float uW2;
+  uniform float uW3;
+  uniform float uW4;
+  uniform float uMaxRad;
+  varying vec2 vUv;
+
+  vec3 decodeRad(vec3 c) {
+    return pow(max(c, vec3(0.0)), vec3(2.2)) * uMaxRad;
+  }
+
+  void main() {
+    vec3 lin = decodeRad(texture2D(tBase, vUv).rgb)
+             + uW1 * decodeRad(texture2D(tRow1, vUv).rgb)
+             + uW2 * decodeRad(texture2D(tRow2, vUv).rgb)
+             + uW3 * decodeRad(texture2D(tRow3, vUv).rgb)
+             + uW4 * decodeRad(texture2D(tRow4, vUv).rgb);
+    gl_FragColor = vec4(lin, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+function createAdditiveLightmapMaterial(passTextures, maxRad) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      tBase: { value: passTextures.base },
+      tRow1: { value: passTextures.row1 },
+      tRow2: { value: passTextures.row2 },
+      tRow3: { value: passTextures.row3 },
+      tRow4: { value: passTextures.row4 },
+      uW1: sharedRowUniforms.uW1,
+      uW2: sharedRowUniforms.uW2,
+      uW3: sharedRowUniforms.uW3,
+      uW4: sharedRowUniforms.uW4,
+      uMaxRad: { value: maxRad },
+    },
+    vertexShader: LIGHTMAP_VERT,
+    fragmentShader: LIGHTMAP_FRAG,
+    side: THREE.FrontSide,
+    toneMapped: true,
+  });
+}
+
+// ============================================================================
 // Material Variant Generators (Baked, Unlit, Wireframe, Random Colors)
 // ============================================================================
 const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -211,6 +302,7 @@ function getUnlitMaterialForObject(objName, matName) {
       opacity: 0.55,
       side: THREE.DoubleSide,
       depthWrite: false,
+      toneMapped: false,
     });
   }
   if (matName.includes('Mat_Realtime_Glass_Emerald')) {
@@ -220,6 +312,7 @@ function getUnlitMaterialForObject(objName, matName) {
       opacity: 0.36,
       side: THREE.DoubleSide,
       depthWrite: false,
+      toneMapped: false,
     });
   }
 
@@ -297,6 +390,7 @@ function getUnlitMaterialForObject(objName, matName) {
   return new THREE.MeshBasicMaterial({
     color: hex,
     side: THREE.FrontSide,
+    toneMapped: false,
   });
 }
 
@@ -326,6 +420,7 @@ function getWireframeMaterialForObject(objName, matName) {
     wireframe: true,
     transparent: true,
     opacity: 0.85,
+    toneMapped: false,
   });
 }
 
@@ -345,7 +440,7 @@ function getRandomColorMaterial(index, matName) {
 }
 
 // ============================================================================
-// Multi-Scene Loader & Cache (Instant Switching Between All 3 Baked Scenes!)
+// Multi-Scene Loader, Lightmap Loader & Cache
 // ============================================================================
 const loadingOverlay = document.getElementById('loading-overlay');
 const progressFill = document.getElementById('progress-fill');
@@ -353,13 +448,17 @@ const progressText = document.getElementById('progress-text');
 const sceneToast = document.getElementById('scene-toast');
 const sceneToastText = document.getElementById('scene-toast-text');
 const brandMetaEl = document.getElementById('brand-meta');
+const lightsBarEl = document.getElementById('lights-bar');
 
 const dracoLoader = new DRACOLoader();
 dracoLoader.setDecoderPath('./draco/');
 
 const loader = new GLTFLoader();
 loader.setDRACOLoader(dracoLoader);
-const sceneCache = {}; // sceneId -> { root, meshes, inspectables, chairs }
+
+const textureLoader = new THREE.TextureLoader();
+
+const sceneCache = {};
 let currentSceneEntry = null;
 let initialLoaded = false;
 let pendingSceneRequest = 0;
@@ -385,11 +484,61 @@ function setRenderMode(mode) {
   });
 }
 
-function prepareLoadedScene(gltf) {
+async function loadInteractiveLightmaps(onProgressFraction) {
+  const res = await fetch('./lightmaps/manifest.json');
+  if (!res.ok) throw new Error(`Failed to fetch lightmap manifest: HTTP ${res.status}`);
+  const manifest = await res.json();
+  const { passes, atlases, maxRad } = manifest;
+  const total = passes.length * atlases.length;
+  let loadedCount = 0;
+
+  const jobs = [];
+  const atlasTextures = {};
+  for (const atlas of atlases) {
+    atlasTextures[atlas] = {};
+  }
+
+  for (const pass of passes) {
+    for (const atlas of atlases) {
+      const url = `./lightmaps/${pass}/${atlas}.webp`;
+      jobs.push(
+        new Promise((resolve, reject) => {
+          textureLoader.load(
+            url,
+            (tex) => {
+              tex.flipY = false;
+              tex.colorSpace = THREE.NoColorSpace;
+              tex.anisotropy = maxAniso;
+              tex.wrapS = THREE.ClampToEdgeWrapping;
+              tex.wrapT = THREE.ClampToEdgeWrapping;
+              tex.needsUpdate = true;
+              atlasTextures[atlas][pass] = tex;
+              loadedCount += 1;
+              onProgressFraction?.(loadedCount / total);
+              resolve();
+            },
+            undefined,
+            (err) => reject(err)
+          );
+        })
+      );
+    }
+  }
+  await Promise.all(jobs);
+
+  const atlasMaterials = {};
+  for (const atlas of atlases) {
+    atlasMaterials[atlas] = createAdditiveLightmapMaterial(atlasTextures[atlas], maxRad);
+  }
+  return atlasMaterials;
+}
+
+function prepareLoadedScene(gltf, interactiveMaterials) {
   const root = gltf.scene;
   const meshes = [];
   const inspectables = [];
   const chairs = [];
+  const frostedGlassMeshes = [];
   let meshIndex = 0;
 
   root.traverse((obj) => {
@@ -401,16 +550,22 @@ function prepareLoadedScene(gltf) {
     let bakedMat = mat;
 
     if (matName.includes('Mat_Baked_')) {
-      const bakedTex = mat.emissiveMap || mat.map;
-      if (bakedTex) {
-        bakedTex.colorSpace = THREE.SRGBColorSpace;
-        bakedTex.anisotropy = maxAniso;
-        bakedTex.needsUpdate = true;
+      const atlasKey = matName.replace(/^Mat_Baked_/, '');
+      if (interactiveMaterials && interactiveMaterials[atlasKey]) {
+        bakedMat = interactiveMaterials[atlasKey];
+      } else {
+        const bakedTex = mat.emissiveMap || mat.map;
+        if (bakedTex) {
+          bakedTex.colorSpace = THREE.SRGBColorSpace;
+          bakedTex.anisotropy = maxAniso;
+          bakedTex.needsUpdate = true;
+        }
+        bakedMat = new THREE.MeshBasicMaterial({
+          map: bakedTex,
+          side: THREE.FrontSide,
+          toneMapped: false,
+        });
       }
-      bakedMat = new THREE.MeshBasicMaterial({
-        map: bakedTex,
-        side: THREE.FrontSide,
-      });
     } else if (matName.includes('Mat_Realtime_Glass_Frosted')) {
       const frostTex = mat.map || mat.emissiveMap;
       if (frostTex) {
@@ -419,12 +574,15 @@ function prepareLoadedScene(gltf) {
       }
       bakedMat = new THREE.MeshBasicMaterial({
         map: frostTex,
+        color: new THREE.Color(0xffffff),
         transparent: true,
         opacity: 0.96,
         side: THREE.DoubleSide,
         depthWrite: false,
+        toneMapped: false,
       });
       obj.renderOrder = 2;
+      frostedGlassMeshes.push(obj);
     } else if (matName.includes('Mat_Realtime_Glass_Emerald')) {
       bakedMat = new THREE.MeshBasicMaterial({
         color: new THREE.Color(0x366d58),
@@ -432,6 +590,7 @@ function prepareLoadedScene(gltf) {
         opacity: 0.34,
         side: THREE.DoubleSide,
         depthWrite: false,
+        toneMapped: false,
       });
       obj.renderOrder = 2;
     }
@@ -468,7 +627,39 @@ function prepareLoadedScene(gltf) {
     }
   });
 
-  return { root, meshes, inspectables, chairs };
+  return { root, meshes, inspectables, chairs, frostedGlassMeshes };
+}
+
+function updateBrandMetaAndLightsUI() {
+  if (nav.activeSceneId === 'empty') {
+    brandMetaEl.textContent = SCENES.empty.meta;
+    lightsBarEl.classList.add('hidden');
+    return;
+  }
+
+  lightsBarEl.classList.remove('hidden');
+  const onCount = nav.lightRows.filter(Boolean).length;
+  if (onCount === 4) {
+    brandMetaEl.textContent = 'MEDD 8860 • All Lights On';
+  } else if (onCount === 0) {
+    brandMetaEl.textContent = 'MEDD 8860 • Projector Only (All Rows Off)';
+  } else {
+    const activeNums = nav.lightRows
+      .map((on, idx) => (on ? `R${idx + 1}` : null))
+      .filter(Boolean)
+      .join('+');
+    brandMetaEl.textContent = `MEDD 8860 • ${activeNums} On`;
+  }
+
+  document.querySelectorAll('.light-btn').forEach((btn) => {
+    const idx = Number(btn.dataset.row);
+    btn.classList.toggle('active', Boolean(nav.lightRows[idx]));
+  });
+
+  const btnAll = document.getElementById('btn-lights-all');
+  if (btnAll) {
+    btnAll.textContent = onCount === 0 ? 'All On (0)' : 'All Off (0)';
+  }
 }
 
 function activateSceneEntry(sceneId, entry) {
@@ -480,17 +671,16 @@ function activateSceneEntry(sceneId, entry) {
   applyRenderModeToEntry(entry, nav.renderMode);
   scene.add(entry.root);
 
-  brandMetaEl.textContent = SCENES[sceneId].meta;
   document.querySelectorAll('.scene-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.sceneId === sceneId);
   });
+  updateBrandMetaAndLightsUI();
 }
 
 function switchScene(sceneId) {
   const cfg = SCENES[sceneId];
   if (!cfg) return;
 
-  // Instant swap if already cached!
   if (sceneCache[sceneId]) {
     sceneToast.classList.add('hidden');
     activateSceneEntry(sceneId, sceneCache[sceneId]);
@@ -503,10 +693,49 @@ function switchScene(sceneId) {
     sceneToast.classList.remove('hidden');
   }
 
-  loader.load(
-    cfg.url,
-    (gltf) => {
-      const entry = prepareLoadedScene(gltf);
+  let glbPct = 0;
+  let texPct = cfg.interactiveLights ? 0 : 100;
+  const reportProgress = () => {
+    const combined = cfg.interactiveLights
+      ? Math.round(glbPct * 0.35 + texPct * 0.65)
+      : Math.round(glbPct);
+    const clamped = Math.min(99, combined);
+    if (!initialLoaded) {
+      progressFill.style.width = `${clamped}%`;
+      progressText.textContent = `${clamped}%`;
+    } else if (reqId === pendingSceneRequest) {
+      sceneToastText.textContent = `Loading ${cfg.label}... ${clamped}%`;
+    }
+  };
+
+  const glbPromise = new Promise((resolve, reject) => {
+    loader.load(
+      cfg.url,
+      (gltf) => {
+        glbPct = 100;
+        reportProgress();
+        resolve(gltf);
+      },
+      (xhr) => {
+        if (xhr.total > 0) {
+          glbPct = (xhr.loaded / xhr.total) * 100;
+          reportProgress();
+        }
+      },
+      (err) => reject(err)
+    );
+  });
+
+  const mapsPromise = cfg.interactiveLights
+    ? loadInteractiveLightmaps((frac) => {
+        texPct = frac * 100;
+        reportProgress();
+      })
+    : Promise.resolve(null);
+
+  Promise.all([glbPromise, mapsPromise])
+    .then(([gltf, interactiveMaterials]) => {
+      const entry = prepareLoadedScene(gltf, interactiveMaterials);
       sceneCache[sceneId] = entry;
       if (reqId !== pendingSceneRequest) return;
 
@@ -523,19 +752,8 @@ function switchScene(sceneId) {
       } else {
         sceneToast.classList.add('hidden');
       }
-    },
-    (xhr) => {
-      if (xhr.total > 0) {
-        const pct = Math.min(99, Math.round((xhr.loaded / xhr.total) * 100));
-        if (!initialLoaded) {
-          progressFill.style.width = `${pct}%`;
-          progressText.textContent = `${pct}%`;
-        } else if (reqId === pendingSceneRequest) {
-          sceneToastText.textContent = `Loading ${cfg.label}... ${pct}%`;
-        }
-      }
-    },
-    (err) => {
+    })
+    .catch((err) => {
       console.error(`Failed to load scene ${sceneId}:`, err);
       if (!initialLoaded) {
         progressText.textContent = 'Error loading 3D scene. Check console.';
@@ -543,8 +761,7 @@ function switchScene(sceneId) {
         sceneToastText.textContent = `Failed to load ${cfg.label}`;
         setTimeout(() => sceneToast.classList.add('hidden'), 2500);
       }
-    }
-  );
+    });
 }
 
 function cycleScene() {
@@ -553,11 +770,25 @@ function cycleScene() {
   switchScene(next);
 }
 
-// Start with the new MEDD 8860 All Lights On scene
-switchScene('all_on');
+function toggleLightRow(rowIdx) {
+  if (nav.activeSceneId !== 'interactive') return;
+  nav.lightRows[rowIdx] = !nav.lightRows[rowIdx];
+  updateBrandMetaAndLightsUI();
+}
+
+function toggleAllLightRows() {
+  if (nav.activeSceneId !== 'interactive') return;
+  const anyOn = nav.lightRows.some(Boolean);
+  const target = !anyOn;
+  nav.lightRows = [target, target, target, target];
+  updateBrandMetaAndLightsUI();
+}
+
+// Start with the interactive MEDD 8860 scene
+switchScene('interactive');
 
 // ============================================================================
-// Input Handling: WASD + Auto-Pan + Scene Switcher + Render Modes
+// Input Handling: WASD + Light Row Toggles + Auto-Pan + Render Modes
 // ============================================================================
 const crosshairEl = document.getElementById('crosshair');
 const modeBadgeEl = document.getElementById('mode-badge');
@@ -566,6 +797,7 @@ const btnHeight = document.getElementById('btn-height');
 const btnHud = document.getElementById('btn-hud');
 const btnShowHud = document.getElementById('btn-show-hud');
 const btnAuto = document.getElementById('btn-auto');
+const btnLightsAll = document.getElementById('btn-lights-all');
 const hudEl = document.getElementById('hud');
 const flyHintEl = document.getElementById('fly-hint');
 const inspectPill = document.getElementById('inspect-pill');
@@ -625,7 +857,7 @@ function toggleFlyMode() {
   btnMode.textContent = nav.flyMode ? 'Walk Mode (F)' : 'Fly Mode (F)';
   flyHintEl.innerHTML = nav.flyMode
     ? '<strong>E / Space</strong> Up &bull; <strong>Q</strong> Down &bull; <strong>F</strong> Walk Mode'
-    : '<strong>C</strong> Sit/Stand &bull; <strong>F</strong> Free-Fly &bull; <strong>1–5</strong> Views';
+    : '<strong>C</strong> Sit/Stand &bull; <strong>F</strong> Free-Fly &bull; <strong>1–5</strong> Views &bull; <strong>0</strong> All Lights';
   refreshModeBadge();
 }
 
@@ -655,6 +887,11 @@ btnMode.addEventListener('click', toggleFlyMode);
 btnHeight.addEventListener('click', toggleSitStand);
 btnHud.addEventListener('click', toggleHud);
 btnShowHud.addEventListener('click', toggleHud);
+btnLightsAll.addEventListener('click', toggleAllLightRows);
+
+document.querySelectorAll('.light-btn').forEach((btn) => {
+  btn.addEventListener('click', () => toggleLightRow(Number(btn.dataset.row)));
+});
 
 document.querySelectorAll('.scene-btn').forEach((btn) => {
   btn.addEventListener('click', () => switchScene(btn.dataset.sceneId));
@@ -674,7 +911,14 @@ function updateKeycapUI(code, pressed) {
 }
 
 window.addEventListener('keydown', (e) => {
-  if (e.repeat && ['KeyF', 'KeyC', 'KeyH', 'KeyP', 'KeyM', 'KeyL'].includes(e.code)) return;
+  if (
+    e.repeat &&
+    ['KeyF', 'KeyC', 'KeyH', 'KeyP', 'KeyM', 'KeyL', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'].includes(
+      e.code
+    )
+  ) {
+    return;
+  }
 
   nav.keys.add(e.code);
   updateKeycapUI(e.code, true);
@@ -699,6 +943,11 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'Digit3') transitionToPreset(2);
   else if (e.code === 'Digit4') transitionToPreset(3);
   else if (e.code === 'Digit5') transitionToPreset(4);
+  else if (e.code === 'Digit6') toggleLightRow(0);
+  else if (e.code === 'Digit7') toggleLightRow(1);
+  else if (e.code === 'Digit8') toggleLightRow(2);
+  else if (e.code === 'Digit9') toggleLightRow(3);
+  else if (e.code === 'Digit0') toggleAllLightRows();
 });
 
 window.addEventListener('keyup', (e) => {
@@ -789,7 +1038,7 @@ function clampToRoom(pos) {
 }
 
 // ============================================================================
-// Live 2D Top-Down Minimap
+// Live 2D Top-Down Minimap (Includes Live 4-Row Ceiling Light Status!)
 // ============================================================================
 const minimap = document.getElementById('minimap');
 const mmCtx = minimap.getContext('2d');
@@ -876,6 +1125,16 @@ function drawMinimap() {
     ctx.fillRect(cx - 2.5, cz - 2.5, 5, 5);
   }
 
+  // Draw 4 ceiling troffer rows (warm amber when ON, dim slate when OFF)
+  TROFFER_ROWS_POS.forEach((rowLights, rIdx) => {
+    const isOn = nav.activeSceneId === 'empty' ? true : nav.lightRows[rIdx];
+    ctx.fillStyle = isOn ? 'rgba(253, 224, 71, 0.9)' : 'rgba(100, 116, 139, 0.35)';
+    for (const l of rowLights) {
+      const [lx, lz] = worldToMap(l.x, l.z);
+      ctx.fillRect(lx - 5, lz - 1.5, 10, 3);
+    }
+  });
+
   const [ux, uy] = worldToMap(camera.position.x, camera.position.z);
   const fwdX = -Math.sin(nav.yaw);
   const fwdZ = -Math.cos(nav.yaw);
@@ -911,6 +1170,30 @@ const autoDirTmp = new THREE.Vector3();
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.05);
+
+  // Smoothly interpolate light row weights for realistic ~0.2s fluorescent fade
+  const lightLerp = 1 - Math.exp(-11 * dt);
+  for (let i = 0; i < 4; i++) {
+    const target = nav.lightRows[i] ? 1.0 : 0.0;
+    nav.lightWeights[i] += (target - nav.lightWeights[i]) * lightLerp;
+  }
+  sharedRowUniforms.uW1.value = nav.lightWeights[0];
+  sharedRowUniforms.uW2.value = nav.lightWeights[1];
+  sharedRowUniforms.uW3.value = nav.lightWeights[2];
+  sharedRowUniforms.uW4.value = nav.lightWeights[3];
+
+  // Dim frosted glass partition slightly when classroom ceiling rows are switched off
+  if (currentSceneEntry && nav.activeSceneId === 'interactive' && nav.renderMode === 'baked') {
+    const avgW =
+      (nav.lightWeights[0] + nav.lightWeights[1] + nav.lightWeights[2] + nav.lightWeights[3]) *
+      0.25;
+    const tint = 0.44 + 0.56 * avgW;
+    for (const gm of currentSceneEntry.frostedGlassMeshes) {
+      if (gm.material && gm.material.color) {
+        gm.material.color.setRGB(tint, tint, tint);
+      }
+    }
+  }
 
   if (nav.autoMode) {
     nav.autoT = (nav.autoT + dt / 48.0) % 1.0;

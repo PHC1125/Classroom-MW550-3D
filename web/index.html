@@ -14,7 +14,7 @@
       <div class="loading-card">
         <div class="loading-badge">HKU 3D ENVIRONMENT</div>
         <h1>Classroom MW 550</h1>
-        <p class="loading-sub">Loading Cycles-baked 3D scene &amp; Principled BSDF lightmaps...</p>
+        <p class="loading-sub">Loading Cycles-baked 3D scene &amp; interactive lighting passes...</p>
         <div class="progress-track">
           <div id="progress-fill"></div>
         </div>
@@ -48,25 +48,42 @@
         </div>
       </div>
 
-      <!-- Top Center Scene Switcher, Display Mode Switcher & Auto-Pan -->
+      <!-- Top Center Scene Switcher, 4-Row Light Toggles, Display Mode & Auto-Pan -->
       <div class="top-center">
-        <div class="glass-panel scene-bar" role="group" aria-label="Classroom Scene">
-          <span class="bar-label">SCENE (L)</span>
-          <button class="scene-btn" data-scene-id="empty" title="Original empty classroom">Empty</button>
-          <button class="scene-btn active" data-scene-id="all_on" title="Slides & whiteboards — all ceiling lights ON">All Lights On</button>
-          <button class="scene-btn" data-scene-id="front_off" title="Slides & whiteboards — first row of lights OFF">Front Row Off</button>
-        </div>
-
         <div class="top-center-row">
+          <div class="glass-panel scene-bar" role="group" aria-label="Classroom Scene">
+            <span class="bar-label">SCENE (L)</span>
+            <button class="scene-btn" data-scene-id="empty" title="Original empty classroom">Empty</button>
+            <button class="scene-btn active" data-scene-id="interactive" title="MEDD 8860 slides & whiteboards with interactive 4-row lights">MEDD 8860</button>
+          </div>
+
           <div class="glass-panel render-mode-bar" role="group" aria-label="Render Mode">
             <button class="mode-btn active" data-render-mode="baked" title="Baked Cycles GI (M to cycle)">Baked</button>
             <button class="mode-btn" data-render-mode="unlit" title="Flat Unlit Colors (M to cycle)">Unlit</button>
             <button class="mode-btn" data-render-mode="wireframe" title="3D Mesh Wireframe (M to cycle)">Wireframe</button>
             <button class="mode-btn" data-render-mode="random" title="Random Color per Object (M to cycle)">Random</button>
           </div>
+
           <button id="btn-auto" class="glass-btn auto-btn" title="Toggle Automatic Camera Pan (P)">
             <span class="auto-dot"></span>Auto Pan (P)
           </button>
+        </div>
+
+        <div id="lights-bar" class="glass-panel lights-bar" role="group" aria-label="Ceiling Light Rows">
+          <span class="bar-label">LIGHTS (6–9)</span>
+          <button class="light-btn active" data-row="0" title="Toggle Row 1 — Front lights near screen (6)">
+            <span class="lamp-dot"></span>R1 Front
+          </button>
+          <button class="light-btn active" data-row="1" title="Toggle Row 2 — Mid-Front lights (7)">
+            <span class="lamp-dot"></span>R2 Mid-F
+          </button>
+          <button class="light-btn active" data-row="2" title="Toggle Row 3 — Mid-Back lights (8)">
+            <span class="lamp-dot"></span>R3 Mid-B
+          </button>
+          <button class="light-btn active" data-row="3" title="Toggle Row 4 — Back lights (9)">
+            <span class="lamp-dot"></span>R4 Back
+          </button>
+          <button id="btn-lights-all" class="light-all-btn" title="Turn all 4 rows Off or On (0)">All Off (0)</button>
         </div>
       </div>
 
@@ -97,9 +114,9 @@
           <div class="keycap" data-key="KeyD">D</div>
         </div>
         <div class="controls-copy">
-          <div><strong>WASD / Arrows</strong> Move &bull; <strong>Shift</strong> Sprint &bull; <strong>P</strong> Auto Pan</div>
-          <div><strong>Click / Drag</strong> Look &bull; <strong>L</strong> Scene &bull; <strong>M</strong> Shading</div>
-          <div id="fly-hint" class="muted"><strong>C</strong> Sit/Stand &bull; <strong>F</strong> Free-Fly &bull; <strong>1–5</strong> Views</div>
+          <div><strong>WASD / Arrows</strong> Move &bull; <strong>Shift</strong> Sprint &bull; <strong>6–9</strong> Toggle Light Rows</div>
+          <div><strong>Click / Drag</strong> Look &bull; <strong>L</strong> Scene &bull; <strong>M</strong> Shading &bull; <strong>P</strong> Auto Pan</div>
+          <div id="fly-hint" class="muted"><strong>C</strong> Sit/Stand &bull; <strong>F</strong> Free-Fly &bull; <strong>1–5</strong> Views &bull; <strong>0</strong> All Lights</div>
         </div>
       </div>
 
