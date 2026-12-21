@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
+import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
+import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 // ============================================================================
 // Scene Variants: Empty Classroom + Interactive 16-State MEDD 8860 Classroom
@@ -125,6 +129,12 @@ renderer.toneMappingExposure = Math.pow(2, -0.02);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x141820);
+
+// Soft PMREM environment so imported PBR .glb models look natural inside MW 550
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+scene.environment = envRT.texture;
+scene.environmentIntensity = 0.65;
 
 const camera = new THREE.PerspectiveCamera(
   62,
@@ -478,6 +488,9 @@ function setRenderMode(mode) {
   nav.renderMode = mode;
   scene.background.set(mode === 'wireframe' ? 0x0a0e16 : 0x141820);
   applyRenderModeToEntry(currentSceneEntry, mode);
+  if (typeof applyRenderModeToCoCreateItems === 'function') {
+    applyRenderModeToCoCreateItems(mode);
+  }
 
   document.querySelectorAll('.mode-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.renderMode === mode);
@@ -675,6 +688,12 @@ function activateSceneEntry(sceneId, entry) {
     btn.classList.toggle('active', btn.dataset.sceneId === sceneId);
   });
   updateBrandMetaAndLightsUI();
+  if (typeof applyCoCreateChairVisibility === 'function') {
+    applyCoCreateChairVisibility();
+  }
+  if (typeof checkPendingUrlCoCreate === 'function') {
+    checkPendingUrlCoCreate();
+  }
 }
 
 function switchScene(sceneId) {
@@ -797,15 +816,99 @@ const btnHeight = document.getElementById('btn-height');
 const btnHud = document.getElementById('btn-hud');
 const btnShowHud = document.getElementById('btn-show-hud');
 const btnAuto = document.getElementById('btn-auto');
+const btnCoCreate = document.getElementById('btn-cocreate');
+const btnScreenshot = document.getElementById('btn-screenshot');
 const btnLightsAll = document.getElementById('btn-lights-all');
+const cocreatePanelEl = document.getElementById('cocreate-panel');
+const ccStickBannerEl = document.getElementById('cc-stick-banner');
+const btnCancelStick = document.getElementById('btn-cancel-stick');
+const ccSelectionEl = document.getElementById('cc-selection');
+const ccSelNameEl = document.getElementById('cc-sel-name');
+const ccScaleSlider = document.getElementById('cc-scale-slider');
+const ccScaleVal = document.getElementById('cc-scale-val');
+const btnSnapFloor = document.getElementById('btn-snap-floor');
+const btnRestick = document.getElementById('btn-restick');
+const btnDuplicate = document.getElementById('btn-duplicate');
+const btnDelete = document.getElementById('btn-delete');
+const btnClearAll = document.getElementById('btn-clear-all');
+const ccCountEl = document.getElementById('cc-count');
+const ccItemsListEl = document.getElementById('cc-items-list');
+const btnImportModel = document.getElementById('btn-import-model');
+const inputImportModel = document.getElementById('input-import-model');
+const btnImportImage = document.getElementById('btn-import-image');
+const inputImportImage = document.getElementById('input-import-image');
+const sceneToastSpinner = document.getElementById('scene-toast-spinner');
+const shutterFlashEl = document.getElementById('shutter-flash');
 const hudEl = document.getElementById('hud');
 const flyHintEl = document.getElementById('fly-hint');
 const inspectPill = document.getElementById('inspect-pill');
 const inspectName = document.getElementById('inspect-name');
 
+// ============================================================================
+// Co-creation Mode (Remove 41 Chairs, Spawn Defaults, Import 3D & Stick Images)
+// ============================================================================
+const cocreateGroup = new THREE.Group();
+cocreateGroup.name = 'CoCreationGroup';
+cocreateGroup.visible = false;
+scene.add(cocreateGroup);
+
+const transformControls = new TransformControls(camera, renderer.domElement);
+transformControls.setSize(0.75);
+const gizmoHelper = transformControls.getHelper();
+gizmoHelper.visible = false;
+scene.add(gizmoHelper);
+
+const objLoader = new OBJLoader();
+const stlLoader = new STLLoader();
+
+const cocreate = {
+  active: false,
+  items: [],
+  selected: null,
+  transformMode: 'translate',
+  isGizmoDragging: false,
+  pendingImage: null, // { obj, name, isRestick }
+  ghostMesh: null,
+  nextId: 1,
+  urlBootstrapped: false,
+};
+
+let toastTimer = null;
+function showNoticeToast(message, showSpinner = false, durationMs = 2200) {
+  if (toastTimer) clearTimeout(toastTimer);
+  sceneToastText.textContent = message;
+  if (sceneToastSpinner) sceneToastSpinner.style.display = showSpinner ? 'block' : 'none';
+  sceneToast.classList.remove('hidden');
+  if (durationMs > 0) {
+    toastTimer = setTimeout(() => {
+      sceneToast.classList.add('hidden');
+      if (sceneToastSpinner) sceneToastSpinner.style.display = 'block';
+    }, durationMs);
+  }
+}
+
+transformControls.addEventListener('dragging-changed', (e) => {
+  cocreate.isGizmoDragging = Boolean(e.value);
+  if (e.value) {
+    nav.transition = null;
+  }
+});
+
+transformControls.addEventListener('objectChange', () => {
+  const sel = cocreate.selected;
+  if (!sel) return;
+  sel.object.position.x = THREE.MathUtils.clamp(sel.object.position.x, -3.75, 4.30);
+  sel.object.position.y = THREE.MathUtils.clamp(sel.object.position.y, -0.1, 2.88);
+  sel.object.position.z = THREE.MathUtils.clamp(sel.object.position.z, -9.55, -0.05);
+  syncScaleUI();
+});
+
 function refreshModeBadge() {
-  modeBadgeEl.classList.remove('fly', 'auto');
-  if (nav.autoMode) {
+  modeBadgeEl.classList.remove('fly', 'auto', 'cocreate');
+  if (cocreate.active) {
+    modeBadgeEl.textContent = 'CREATE';
+    modeBadgeEl.classList.add('cocreate');
+  } else if (nav.autoMode) {
     modeBadgeEl.textContent = 'AUTO';
     modeBadgeEl.classList.add('auto');
   } else if (nav.flyMode) {
@@ -813,6 +916,662 @@ function refreshModeBadge() {
     modeBadgeEl.classList.add('fly');
   } else {
     modeBadgeEl.textContent = 'WALK';
+  }
+}
+
+function applyCoCreateChairVisibility() {
+  if (!currentSceneEntry) return;
+  for (const mesh of currentSceneEntry.meshes) {
+    if ((mesh.name || '').startsWith('Chair_')) {
+      mesh.visible = !cocreate.active;
+    }
+  }
+}
+
+function assignMeshVariants(rootObj, randomSeed = 1) {
+  let idx = randomSeed * 7;
+  rootObj.traverse((child) => {
+    if (!child.isMesh) return;
+    const origMat = child.material;
+    const matName = origMat?.name || '';
+    const objName = child.name || rootObj.name || '';
+    if (!child.userData.materials) {
+      let baseHex = 0xdbeafe;
+      if (origMat?.color) baseHex = origMat.color.getHex();
+      const unlitMat = new THREE.MeshBasicMaterial({
+        color: origMat?.map ? 0xffffff : baseHex,
+        map: origMat?.map || null,
+        transparent: Boolean(origMat?.transparent),
+        opacity: origMat?.transparent ? origMat.opacity : 1.0,
+        side: origMat?.side ?? THREE.FrontSide,
+        depthWrite: origMat?.depthWrite ?? !origMat?.transparent,
+        toneMapped: false,
+      });
+      const wireMat = getWireframeMaterialForObject(objName, matName);
+      const randMat = getRandomColorMaterial(idx++, matName);
+      child.userData.materials = {
+        baked: origMat,
+        unlit: unlitMat,
+        wireframe: wireMat,
+        random: randMat,
+      };
+    }
+    child.material = child.userData.materials[nav.renderMode] || origMat;
+  });
+}
+
+function applyRenderModeToCoCreateItems(mode) {
+  for (const item of cocreate.items) {
+    item.object.traverse((child) => {
+      if (child.isMesh && child.userData.materials?.[mode]) {
+        child.material = child.userData.materials[mode];
+      }
+    });
+  }
+}
+
+function registerCoCreateItem(obj, label, kind) {
+  const id = cocreate.nextId++;
+  obj.name = `CoCreate_${id}_${label.replace(/\s+/g, '_')}`;
+  obj.userData.coCreateId = id;
+  obj.userData.coCreateKind = kind;
+  obj.userData.coCreateLabel = label;
+  assignMeshVariants(obj, id);
+  cocreateGroup.add(obj);
+  const item = { id, object: obj, label, kind };
+  cocreate.items.push(item);
+  renderCoCreateList();
+  return item;
+}
+
+function selectCoCreateItem(item) {
+  cocreate.selected = item || null;
+  if (item && cocreate.active) {
+    transformControls.attach(item.object);
+    transformControls.setMode(cocreate.transformMode);
+    transformControls.setSpace(item.kind === 'image' ? 'local' : 'world');
+    gizmoHelper.visible = true;
+    ccSelectionEl.classList.remove('hidden');
+    ccSelNameEl.textContent = item.label;
+    btnRestick.classList.toggle('hidden', item.kind !== 'image');
+    syncScaleUI();
+  } else {
+    transformControls.detach();
+    gizmoHelper.visible = false;
+    ccSelectionEl.classList.add('hidden');
+  }
+  renderCoCreateList();
+}
+
+function setTransformMode(mode) {
+  if (!['translate', 'rotate', 'scale'].includes(mode)) return;
+  cocreate.transformMode = mode;
+  transformControls.setMode(mode);
+  document.querySelectorAll('.cc-tmode-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tmode === mode);
+  });
+}
+
+function syncScaleUI() {
+  if (!cocreate.selected) return;
+  const s = cocreate.selected.object.scale.x;
+  const clamped = THREE.MathUtils.clamp(s, 0.2, 3.5);
+  ccScaleSlider.value = String(clamped);
+  ccScaleVal.textContent = `${s.toFixed(2)}×`;
+}
+
+function snapObjectToFloor(obj) {
+  obj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj);
+  if (Number.isFinite(box.min.y)) {
+    obj.position.y -= box.min.y;
+  }
+}
+
+function deleteCoCreateItem(item) {
+  if (!item) return;
+  if (cocreate.selected === item) selectCoCreateItem(null);
+  cocreateGroup.remove(item.object);
+  cocreate.items = cocreate.items.filter((x) => x.id !== item.id);
+  renderCoCreateList();
+}
+
+function renderCoCreateList() {
+  ccCountEl.textContent = String(cocreate.items.length);
+  ccItemsListEl.innerHTML = '';
+  if (cocreate.items.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'cc-empty-hint';
+    empty.textContent = 'No items placed yet.';
+    ccItemsListEl.appendChild(empty);
+    return;
+  }
+  for (const item of cocreate.items) {
+    const row = document.createElement('div');
+    row.className = 'cc-item-row' + (cocreate.selected?.id === item.id ? ' selected' : '');
+    const title = document.createElement('span');
+    title.textContent = item.label;
+    const del = document.createElement('button');
+    del.className = 'cc-item-del';
+    del.title = 'Remove item';
+    del.textContent = '×';
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      deleteCoCreateItem(item);
+    });
+    row.addEventListener('click', () => selectCoCreateItem(item));
+    row.appendChild(title);
+    row.appendChild(del);
+    ccItemsListEl.appendChild(row);
+  }
+}
+
+function getSpawnPose(distance = 2.2) {
+  const dir = new THREE.Vector3(-Math.sin(nav.yaw), 0, -Math.cos(nav.yaw));
+  const pos = camera.position.clone().addScaledVector(dir, distance);
+  pos.y = 0;
+  clampToRoom(pos);
+  const rotY = Math.atan2(camera.position.x - pos.x, camera.position.z - pos.z);
+  return { pos, rotY };
+}
+
+function buildClonedClassroomGroup(meshNamePrefix) {
+  if (!currentSceneEntry?.root) return null;
+  let source = null;
+  currentSceneEntry.root.traverse((o) => {
+    if (!source && o.isMesh && o.name === meshNamePrefix) source = o;
+  });
+  if (!source) {
+    currentSceneEntry.root.traverse((o) => {
+      if (!source && o.isMesh && o.name.startsWith(meshNamePrefix)) source = o;
+    });
+  }
+  if (!source) return null;
+
+  const clone = source.clone();
+  clone.visible = true;
+  clone.position.set(0, 0, 0);
+  clone.rotation.set(0, 0, 0);
+  clone.scale.set(1, 1, 1);
+  if (source.userData.materials) {
+    clone.userData.materials = { ...source.userData.materials };
+  }
+
+  const group = new THREE.Group();
+  clone.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(clone);
+  const center = new THREE.Vector3();
+  box.getCenter(center);
+  clone.position.set(-center.x, -box.min.y, -center.z);
+  group.add(clone);
+  return group;
+}
+
+function buildMobileWhiteboard() {
+  const group = new THREE.Group();
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.72 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65, metalness: 0.3 });
+  const boardMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.16, metalness: 0.04 });
+
+  // Board surface (1.50 x 1.05m centered at y=1.34)
+  const board = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.05, 0.032), boardMat);
+  board.position.set(0, 1.34, 0);
+  board.name = 'Mobile_Whiteboard_Surface';
+  group.add(board);
+
+  // Frame trim
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.04, 0.045), frameMat);
+  topBar.position.set(0, 1.88, 0);
+  const botBar = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.04, 0.045), frameMat);
+  botBar.position.set(0, 0.80, 0);
+  const tray = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.025, 0.095), frameMat);
+  tray.position.set(0, 0.785, 0.055);
+  group.add(topBar, botBar, tray);
+
+  // Colored markers + eraser on tray
+  const markers = [
+    { x: -0.22, color: 0xdc2626 },
+    { x: -0.06, color: 0x2563eb },
+    { x: 0.10, color: 0x111827 },
+  ];
+  for (const mk of markers) {
+    const m = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.01, 0.01, 0.13, 10),
+      new THREE.MeshStandardMaterial({ color: mk.color, roughness: 0.4 })
+    );
+    m.rotation.z = Math.PI / 2;
+    m.position.set(mk.x, 0.806, 0.07);
+    group.add(m);
+  }
+  const eraser = new THREE.Mesh(
+    new THREE.BoxGeometry(0.11, 0.032, 0.048),
+    new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.7 })
+  );
+  eraser.position.set(0.32, 0.812, 0.065);
+  group.add(eraser);
+
+  // Upright legs, crossbars & 4 caster wheels
+  for (const side of [-0.76, 0.76]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.86, 0.04), frameMat);
+    post.position.set(side, 0.99, 0);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.04, 0.56), frameMat);
+    foot.position.set(side, 0.07, 0);
+    group.add(post, foot);
+    for (const wz of [-0.24, 0.24]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.024, 12), darkMat);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(side, 0.032, wz);
+      group.add(wheel);
+    }
+  }
+  const crossbar = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.035, 0.035), frameMat);
+  crossbar.position.set(0, 0.24, 0);
+  group.add(crossbar);
+  return group;
+}
+
+function buildRoundTable() {
+  const group = new THREE.Group();
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0xc9a372, roughness: 0.48, metalness: 0.04 });
+  const baseMat = new THREE.MeshStandardMaterial({ color: 0x262f3d, roughness: 0.5, metalness: 0.6 });
+
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.60, 0.60, 0.04, 32), woodMat);
+  top.position.set(0, 0.74, 0);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.70, 18), baseMat);
+  pole.position.set(0, 0.37, 0);
+  group.add(top, pole);
+  for (let i = 0; i < 4; i++) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.035, 0.42), baseMat);
+    const a = (i * Math.PI) / 2 + Math.PI / 4;
+    leg.position.set(Math.sin(a) * 0.2, 0.02, Math.cos(a) * 0.2);
+    leg.rotation.y = a;
+    group.add(leg);
+  }
+  return group;
+}
+
+function buildPottedPlant() {
+  const group = new THREE.Group();
+  const potMat = new THREE.MeshStandardMaterial({ color: 0xb96846, roughness: 0.82, metalness: 0.02 });
+  const soilMat = new THREE.MeshStandardMaterial({ color: 0x3b281c, roughness: 0.96 });
+  const leafMat1 = new THREE.MeshStandardMaterial({ color: 0x2e7d47, roughness: 0.65 });
+  const leafMat2 = new THREE.MeshStandardMaterial({ color: 0x3f9e59, roughness: 0.62 });
+
+  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.145, 0.38, 22), potMat);
+  pot.position.set(0, 0.19, 0);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.20, 0.018, 10, 24), potMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.set(0, 0.375, 0);
+  const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.185, 0.02, 20), soilMat);
+  soil.position.set(0, 0.355, 0);
+  group.add(pot, rim, soil);
+
+  const puffs = [
+    { p: [0, 0.62, 0], s: [0.22, 0.26, 0.22], m: leafMat1 },
+    { p: [0.14, 0.56, 0.10], s: [0.16, 0.19, 0.16], m: leafMat2 },
+    { p: [-0.15, 0.55, 0.09], s: [0.17, 0.18, 0.17], m: leafMat2 },
+    { p: [0.06, 0.58, -0.14], s: [0.16, 0.21, 0.16], m: leafMat1 },
+    { p: [-0.10, 0.66, -0.11], s: [0.15, 0.19, 0.15], m: leafMat2 },
+    { p: [0.02, 0.84, 0.01], s: [0.18, 0.22, 0.18], m: leafMat2 },
+  ];
+  for (const pf of puffs) {
+    const leaf = new THREE.Mesh(new THREE.IcosahedronGeometry(1.0, 1), pf.m);
+    leaf.position.set(pf.p[0], pf.p[1], pf.p[2]);
+    leaf.scale.set(pf.s[0], pf.s[1], pf.s[2]);
+    group.add(leaf);
+  }
+  return group;
+}
+
+function spawnDefaultItem(kind, customPose = null) {
+  let obj = null;
+  let label = kind;
+  if (kind === 'blue_chair') {
+    obj = buildClonedClassroomGroup('Chair_01_R1C1');
+    label = 'Blue Chair';
+  } else if (kind === 'grey_chair') {
+    obj = buildClonedClassroomGroup('Chair_09_R1C4_Grey');
+    label = 'Grey Chair';
+  } else if (kind === 'folding_table') {
+    obj = buildClonedClassroomGroup('Front_Folding_Table');
+    label = 'Folding Table';
+  } else if (kind === 'whiteboard') {
+    obj = buildMobileWhiteboard();
+    label = 'Whiteboard';
+  } else if (kind === 'round_table') {
+    obj = buildRoundTable();
+    label = 'Round Table';
+  } else if (kind === 'plant') {
+    obj = buildPottedPlant();
+    label = 'Potted Plant';
+  }
+  if (!obj) return null;
+
+  const pose = customPose || getSpawnPose(kind === 'whiteboard' ? 2.6 : 2.1);
+  obj.position.copy(pose.pos);
+  obj.rotation.y = pose.rotY;
+  const item = registerCoCreateItem(obj, label, kind);
+  selectCoCreateItem(item);
+  return item;
+}
+
+function normalizeImportedObject(rawObj) {
+  const wrapper = new THREE.Group();
+  rawObj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(rawObj);
+  if (!box.isEmpty()) {
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+    const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+    let scale = 1.0;
+    if (maxDim > 1.4) scale = 1.2 / maxDim;
+    else if (maxDim < 0.45) scale = 0.75 / maxDim;
+    rawObj.scale.multiplyScalar(scale);
+    rawObj.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+  }
+  wrapper.add(rawObj);
+  return wrapper;
+}
+
+function importModelFile(file) {
+  if (!file) return;
+  const ext = file.name.split('.').pop().toLowerCase();
+  const baseName = file.name.replace(/\.[^.]+$/, '');
+  showNoticeToast(`Importing ${file.name}...`, true, 0);
+
+  const finalize = (rawObj) => {
+    const normalized = normalizeImportedObject(rawObj);
+    const pose = getSpawnPose(2.3);
+    normalized.position.copy(pose.pos);
+    normalized.rotation.y = pose.rotY;
+    const item = registerCoCreateItem(normalized, baseName, 'model');
+    selectCoCreateItem(item);
+    showNoticeToast(`Imported ${baseName}`, false, 2000);
+  };
+
+  if (ext === 'glb' || ext === 'gltf') {
+    const url = URL.createObjectURL(file);
+    loader.load(
+      url,
+      (gltf) => {
+        URL.revokeObjectURL(url);
+        finalize(gltf.scene);
+      },
+      undefined,
+      (err) => {
+        URL.revokeObjectURL(url);
+        console.error('Model import failed:', err);
+        showNoticeToast(`Failed to load ${file.name}`, false, 2800);
+      }
+    );
+  } else if (ext === 'obj') {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const obj = objLoader.parse(String(reader.result));
+        obj.traverse((c) => {
+          if (c.isMesh && !c.material) {
+            c.material = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.55 });
+          }
+        });
+        finalize(obj);
+      } catch (err) {
+        console.error('OBJ parse failed:', err);
+        showNoticeToast(`Failed to parse ${file.name}`, false, 2800);
+      }
+    };
+    reader.readAsText(file);
+  } else if (ext === 'stl') {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const geo = stlLoader.parse(reader.result);
+        geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(
+          geo,
+          new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.45, metalness: 0.25 })
+        );
+        finalize(mesh);
+      } catch (err) {
+        console.error('STL parse failed:', err);
+        showNoticeToast(`Failed to parse ${file.name}`, false, 2800);
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  } else {
+    showNoticeToast('Unsupported format. Use .glb, .gltf, .obj, or .stl', false, 2600);
+  }
+}
+
+function createImagePlaneObject(tex, aspect) {
+  const maxSide = 1.15;
+  const w = aspect >= 1 ? maxSide : maxSide * aspect;
+  const h = aspect >= 1 ? maxSide / aspect : maxSide;
+  const geo = new THREE.PlaneGeometry(w, h);
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'Image_Plane';
+  const group = new THREE.Group();
+  group.add(mesh);
+  return group;
+}
+
+function cancelImageStick() {
+  if (cocreate.ghostMesh) {
+    scene.remove(cocreate.ghostMesh);
+    cocreate.ghostMesh = null;
+  }
+  cocreate.pendingImage = null;
+  ccStickBannerEl.classList.add('hidden');
+}
+
+function enterStickModeForObject(obj, label, existingItem = null) {
+  cancelImageStick();
+  const ghost = obj.clone();
+  ghost.traverse((c) => {
+    if (c.isMesh && c.material) {
+      const m = c.material.clone();
+      m.transparent = true;
+      m.opacity = 0.72;
+      m.depthWrite = false;
+      c.material = m;
+    }
+  });
+  ghost.visible = false;
+  scene.add(ghost);
+  cocreate.ghostMesh = ghost;
+  cocreate.pendingImage = { object: obj, label, existingItem };
+  ccStickBannerEl.classList.remove('hidden');
+  selectCoCreateItem(null);
+}
+
+function startImageStick(file) {
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  const label = file.name.replace(/\.[^.]+$/, '');
+  textureLoader.load(
+    url,
+    (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = maxAniso;
+      const img = tex.image;
+      const aspect = img && img.height > 0 ? img.width / img.height : 1.33;
+      const group = createImagePlaneObject(tex, aspect);
+      enterStickModeForObject(group, label, null);
+      URL.revokeObjectURL(url);
+    },
+    undefined,
+    (err) => {
+      URL.revokeObjectURL(url);
+      console.error('Image import failed:', err);
+      showNoticeToast(`Failed to load ${file.name}`, false, 2600);
+    }
+  );
+}
+
+function getStickableSurfaceMeshes() {
+  const targets = [];
+  if (currentSceneEntry?.meshes) {
+    for (const m of currentSceneEntry.meshes) {
+      if (m.visible) targets.push(m);
+    }
+  }
+  for (const item of cocreate.items) {
+    if (item.kind === 'image') continue;
+    if (cocreate.pendingImage?.existingItem?.id === item.id) continue;
+    item.object.traverse((c) => {
+      if (c.isMesh && c.visible) targets.push(c);
+    });
+  }
+  return targets;
+}
+
+function updateImageStickGhost(ndc) {
+  if (!cocreate.pendingImage || !cocreate.ghostMesh) return false;
+  raycaster.setFromCamera(ndc, camera);
+  const hits = raycaster.intersectObjects(getStickableSurfaceMeshes(), false);
+  if (hits.length === 0 || !hits[0].face) {
+    cocreate.ghostMesh.visible = false;
+    return false;
+  }
+  const hit = hits[0];
+  const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize();
+  const camToHit = hit.point.clone().sub(camera.position).normalize();
+  if (normal.dot(camToHit) > 0) normal.negate();
+
+  const pos = hit.point.clone().addScaledVector(normal, 0.012);
+  cocreate.ghostMesh.position.copy(pos);
+
+  // Align local +Z to surface normal while keeping image upright
+  if (Math.abs(normal.y) > 0.9) {
+    const camFwd = new THREE.Vector3(-Math.sin(nav.yaw), 0, -Math.cos(nav.yaw)).normalize();
+    cocreate.ghostMesh.up.copy(normal.y > 0 ? camFwd : camFwd.negate());
+  } else {
+    cocreate.ghostMesh.up.set(0, 1, 0);
+  }
+  cocreate.ghostMesh.lookAt(pos.clone().add(normal));
+  cocreate.ghostMesh.visible = true;
+  return true;
+}
+
+function commitPendingImageStick() {
+  if (!cocreate.pendingImage || !cocreate.ghostMesh || !cocreate.ghostMesh.visible) return;
+  const { object, label, existingItem } = cocreate.pendingImage;
+  object.position.copy(cocreate.ghostMesh.position);
+  object.quaternion.copy(cocreate.ghostMesh.quaternion);
+  cancelImageStick();
+
+  let item = existingItem;
+  if (!item) {
+    item = registerCoCreateItem(object, label, 'image');
+  }
+  selectCoCreateItem(item);
+  showNoticeToast(`Placed "${label}"`, false, 1600);
+}
+
+function setCoCreateMode(enabled) {
+  cocreate.active = enabled;
+  btnCoCreate.classList.toggle('active', enabled);
+  cocreatePanelEl.classList.toggle('hidden', !enabled);
+  cocreateGroup.visible = enabled;
+
+  if (enabled) {
+    if (nav.autoMode) setAutoMode(false);
+    if (nav.isPointerLocked) {
+      document.exitPointerLock?.();
+    }
+    applyCoCreateChairVisibility();
+    applyRenderModeToCoCreateItems(nav.renderMode);
+  } else {
+    cancelImageStick();
+    selectCoCreateItem(null);
+    applyCoCreateChairVisibility();
+  }
+  refreshModeBadge();
+}
+
+function toggleCoCreateMode() {
+  setCoCreateMode(!cocreate.active);
+}
+
+function takeScreenshot() {
+  const prevGizmoVis = gizmoHelper.visible;
+  const prevGhostVis = cocreate.ghostMesh ? cocreate.ghostMesh.visible : false;
+  gizmoHelper.visible = false;
+  if (cocreate.ghostMesh) cocreate.ghostMesh.visible = false;
+
+  renderer.render(scene, camera);
+  const dataUrl = canvas.toDataURL('image/png');
+
+  gizmoHelper.visible = prevGizmoVis;
+  if (cocreate.ghostMesh) cocreate.ghostMesh.visible = prevGhostVis;
+
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const link = document.createElement('a');
+  link.download = `classroom_mw550_${stamp}.png`;
+  link.href = dataUrl;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+
+  shutterFlashEl.classList.add('flash');
+  setTimeout(() => shutterFlashEl.classList.remove('flash'), 70);
+  showNoticeToast('Screenshot saved!', false, 2200);
+}
+
+function createDemoPosterTexture() {
+  const c = document.createElement('canvas');
+  c.width = 640;
+  c.height = 420;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 640, 420);
+  g.addColorStop(0, '#312e81');
+  g.addColorStop(1, '#1d4ed8');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 640, 420);
+  ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(18, 18, 604, 384);
+  ctx.fillStyle = '#fde68a';
+  ctx.font = 'bold 34px Segoe UI, sans-serif';
+  ctx.fillText('CO-CREATION STUDIO', 54, 118);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 52px Segoe UI, sans-serif';
+  ctx.fillText('MW 550 Design Lab', 54, 198);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '26px Segoe UI, sans-serif';
+  ctx.fillText('Stick posters & import custom 3D models', 54, 268);
+  ctx.fillText('on any wall, whiteboard, or table surface.', 54, 308);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function checkPendingUrlCoCreate() {
+  if (cocreate.urlBootstrapped) return;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('cocreate') !== '1') return;
+  cocreate.urlBootstrapped = true;
+  setCoCreateMode(true);
+  if (params.get('demo') === '1') {
+    const wb = spawnDefaultItem('whiteboard', { pos: new THREE.Vector3(-0.3, 0, -5.8), rotY: 0.35 });
+    spawnDefaultItem('round_table', { pos: new THREE.Vector3(1.1, 0, -4.1), rotY: 0 });
+    spawnDefaultItem('blue_chair', { pos: new THREE.Vector3(0.25, 0, -3.55), rotY: 0.72 });
+    spawnDefaultItem('plant', { pos: new THREE.Vector3(-1.85, 0, -7.2), rotY: 0 });
+    const poster = createImagePlaneObject(createDemoPosterTexture(), 640 / 420);
+    poster.position.set(-3.76, 1.52, -5.65);
+    poster.rotation.set(0, Math.PI / 2, 0);
+    registerCoCreateItem(poster, 'Design Poster', 'image');
+    if (wb) selectCoCreateItem(wb);
   }
 }
 
@@ -883,11 +1642,95 @@ function cycleRenderMode() {
 }
 
 btnAuto.addEventListener('click', toggleAutoMode);
+btnCoCreate.addEventListener('click', toggleCoCreateMode);
+btnScreenshot.addEventListener('click', takeScreenshot);
 btnMode.addEventListener('click', toggleFlyMode);
 btnHeight.addEventListener('click', toggleSitStand);
 btnHud.addEventListener('click', toggleHud);
 btnShowHud.addEventListener('click', toggleHud);
 btnLightsAll.addEventListener('click', toggleAllLightRows);
+btnCancelStick.addEventListener('click', cancelImageStick);
+
+document.querySelectorAll('.cc-btn[data-spawn]').forEach((btn) => {
+  btn.addEventListener('click', () => spawnDefaultItem(btn.dataset.spawn));
+});
+
+btnImportModel.addEventListener('click', () => inputImportModel.click());
+inputImportModel.addEventListener('change', () => {
+  for (const file of inputImportModel.files || []) importModelFile(file);
+  inputImportModel.value = '';
+});
+
+btnImportImage.addEventListener('click', () => inputImportImage.click());
+inputImportImage.addEventListener('change', () => {
+  const file = inputImportImage.files?.[0];
+  if (file) startImageStick(file);
+  inputImportImage.value = '';
+});
+
+document.querySelectorAll('.cc-tmode-btn').forEach((btn) => {
+  btn.addEventListener('click', () => setTransformMode(btn.dataset.tmode));
+});
+
+ccScaleSlider.addEventListener('input', () => {
+  if (!cocreate.selected) return;
+  const s = parseFloat(ccScaleSlider.value);
+  cocreate.selected.object.scale.setScalar(s);
+  ccScaleVal.textContent = `${s.toFixed(2)}×`;
+});
+
+document.querySelectorAll('.cc-mini-btn[data-rot]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (!cocreate.selected) return;
+    cocreate.selected.object.rotation.y += THREE.MathUtils.degToRad(Number(btn.dataset.rot));
+  });
+});
+
+btnSnapFloor.addEventListener('click', () => {
+  if (!cocreate.selected) return;
+  snapObjectToFloor(cocreate.selected.object);
+});
+
+btnRestick.addEventListener('click', () => {
+  if (!cocreate.selected || cocreate.selected.kind !== 'image') return;
+  enterStickModeForObject(cocreate.selected.object, cocreate.selected.label, cocreate.selected);
+});
+
+btnDuplicate.addEventListener('click', () => {
+  const sel = cocreate.selected;
+  if (!sel) return;
+  const clone = sel.object.clone();
+  clone.position.x += 0.35;
+  clampToRoom(clone.position);
+  const item = registerCoCreateItem(clone, sel.label, sel.kind);
+  selectCoCreateItem(item);
+});
+
+btnDelete.addEventListener('click', () => deleteCoCreateItem(cocreate.selected));
+
+btnClearAll.addEventListener('click', () => {
+  selectCoCreateItem(null);
+  for (const item of cocreate.items) cocreateGroup.remove(item.object);
+  cocreate.items = [];
+  renderCoCreateList();
+});
+
+// Drag-and-drop model / image import onto canvas in Co-creation Mode
+canvas.addEventListener('dragover', (e) => {
+  if (cocreate.active) e.preventDefault();
+});
+canvas.addEventListener('drop', (e) => {
+  if (!cocreate.active) return;
+  e.preventDefault();
+  const files = Array.from(e.dataTransfer?.files || []);
+  for (const file of files) {
+    if (file.type.startsWith('image/')) {
+      startImageStick(file);
+    } else if (/\.(glb|gltf|obj|stl)$/i.test(file.name)) {
+      importModelFile(file);
+    }
+  }
+});
 
 document.querySelectorAll('.light-btn').forEach((btn) => {
   btn.addEventListener('click', () => toggleLightRow(Number(btn.dataset.row)));
@@ -913,9 +1756,24 @@ function updateKeycapUI(code, pressed) {
 window.addEventListener('keydown', (e) => {
   if (
     e.repeat &&
-    ['KeyF', 'KeyC', 'KeyH', 'KeyP', 'KeyM', 'KeyL', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'].includes(
-      e.code
-    )
+    [
+      'KeyF',
+      'KeyC',
+      'KeyH',
+      'KeyP',
+      'KeyM',
+      'KeyL',
+      'KeyB',
+      'KeyK',
+      'KeyG',
+      'KeyR',
+      'KeyU',
+      'Digit6',
+      'Digit7',
+      'Digit8',
+      'Digit9',
+      'Digit0',
+    ].includes(e.code)
   ) {
     return;
   }
@@ -932,7 +1790,32 @@ window.addEventListener('keydown', (e) => {
     if (nav.autoMode) setAutoMode(false);
   }
 
-  if (e.code === 'KeyL') cycleScene();
+  if (e.code === 'Escape' && cocreate.pendingImage) {
+    cancelImageStick();
+    return;
+  }
+  if (cocreate.active && cocreate.selected) {
+    if (e.code === 'KeyG') {
+      setTransformMode('translate');
+      return;
+    }
+    if (e.code === 'KeyR') {
+      setTransformMode('rotate');
+      return;
+    }
+    if (e.code === 'KeyU') {
+      setTransformMode('scale');
+      return;
+    }
+    if (e.code === 'Delete' || e.code === 'Backspace') {
+      deleteCoCreateItem(cocreate.selected);
+      return;
+    }
+  }
+
+  if (e.code === 'KeyB') toggleCoCreateMode();
+  else if (e.code === 'KeyK') takeScreenshot();
+  else if (e.code === 'KeyL') cycleScene();
   else if (e.code === 'KeyP') toggleAutoMode();
   else if (e.code === 'KeyM') cycleRenderMode();
   else if (e.code === 'KeyF') toggleFlyMode();
@@ -963,7 +1846,7 @@ window.addEventListener('blur', () => {
 let pointerDownPos = { x: 0, y: 0 };
 
 canvas.addEventListener('mousedown', (e) => {
-  if (e.button !== 0) return;
+  if (e.button !== 0 || cocreate.isGizmoDragging) return;
   nav.transition = null;
   if (nav.autoMode) setAutoMode(false);
   nav.isDragging = true;
@@ -976,10 +1859,38 @@ window.addEventListener('mouseup', (e) => {
   if (nav.isDragging) {
     const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
     nav.isDragging = false;
-    if (moved < 5 && e.target === canvas && !nav.isPointerLocked) {
-      try {
-        canvas.requestPointerLock?.();
-      } catch (_) {}
+    if (moved < 5 && e.target === canvas && !cocreate.isGizmoDragging) {
+      if (cocreate.active) {
+        if (cocreate.pendingImage) {
+          mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+          mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+          updateImageStickGhost(mouseNDC);
+          commitPendingImageStick();
+        } else {
+          mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+          mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+          raycaster.setFromCamera(mouseNDC, camera);
+          const pickTargets = [];
+          for (const item of cocreate.items) {
+            item.object.traverse((c) => {
+              if (c.isMesh) pickTargets.push(c);
+            });
+          }
+          const hits = raycaster.intersectObjects(pickTargets, false);
+          if (hits.length > 0) {
+            let cur = hits[0].object;
+            while (cur && !cur.userData.coCreateId) cur = cur.parent;
+            const found = cur ? cocreate.items.find((x) => x.id === cur.userData.coCreateId) : null;
+            selectCoCreateItem(found || null);
+          } else {
+            selectCoCreateItem(null);
+          }
+        }
+      } else if (!nav.isPointerLocked) {
+        try {
+          canvas.requestPointerLock?.();
+        } catch (_) {}
+      }
     }
   }
 });
@@ -1005,7 +1916,7 @@ window.addEventListener('mousemove', (e) => {
       Math.PI / 2 - 0.08
     );
     camera.rotation.set(nav.pitch, nav.yaw, 0, 'YXZ');
-  } else if (nav.isDragging) {
+  } else if (nav.isDragging && !cocreate.isGizmoDragging) {
     const dx = e.clientX - nav.lastPointerX;
     const dy = e.clientY - nav.lastPointerY;
     nav.lastPointerX = e.clientX;
@@ -1020,6 +1931,9 @@ window.addEventListener('mousemove', (e) => {
   } else {
     mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
     mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    if (cocreate.active && cocreate.pendingImage) {
+      updateImageStickGhost(mouseNDC);
+    }
   }
 });
 
@@ -1118,11 +2032,25 @@ function drawMinimap() {
   ctx.fillStyle = 'rgba(226, 232, 240, 0.45)';
   ctx.fillRect(px - 9, pz - 5, 18, 10);
 
-  const chairs = currentSceneEntry?.chairs || [];
-  for (const c of chairs) {
-    const [cx, cz] = worldToMap(c.x, c.z);
-    ctx.fillStyle = c.isGrey ? 'rgba(156, 163, 175, 0.85)' : 'rgba(59, 130, 246, 0.85)';
-    ctx.fillRect(cx - 2.5, cz - 2.5, 5, 5);
+  if (cocreate.active) {
+    for (const item of cocreate.items) {
+      const [ix, iz] = worldToMap(item.object.position.x, item.object.position.z);
+      const isSel = cocreate.selected?.id === item.id;
+      ctx.fillStyle = isSel ? '#fbbf24' : 'rgba(167, 139, 250, 0.92)';
+      ctx.fillRect(ix - 3.5, iz - 3.5, 7, 7);
+      if (isSel) {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(ix - 4.5, iz - 4.5, 9, 9);
+      }
+    }
+  } else {
+    const chairs = currentSceneEntry?.chairs || [];
+    for (const c of chairs) {
+      const [cx, cz] = worldToMap(c.x, c.z);
+      ctx.fillStyle = c.isGrey ? 'rgba(156, 163, 175, 0.85)' : 'rgba(59, 130, 246, 0.85)';
+      ctx.fillRect(cx - 2.5, cz - 2.5, 5, 5);
+    }
   }
 
   // Draw 4 ceiling troffer rows (warm amber when ON, dim slate when OFF)
