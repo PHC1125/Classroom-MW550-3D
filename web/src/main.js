@@ -501,18 +501,19 @@ async function loadInteractiveLightmaps(onProgressFraction) {
   const res = await fetch('./lightmaps/manifest.json');
   if (!res.ok) throw new Error(`Failed to fetch lightmap manifest: HTTP ${res.status}`);
   const manifest = await res.json();
-  const { passes, atlases, maxRad } = manifest;
-  const total = passes.length * atlases.length;
+  const { passes, atlases, maxRad, coCreateFloorAtlas } = manifest;
+  const allAtlases = coCreateFloorAtlas ? [...atlases, coCreateFloorAtlas] : [...atlases];
+  const total = passes.length * allAtlases.length;
   let loadedCount = 0;
 
   const jobs = [];
   const atlasTextures = {};
-  for (const atlas of atlases) {
+  for (const atlas of allAtlases) {
     atlasTextures[atlas] = {};
   }
 
   for (const pass of passes) {
-    for (const atlas of atlases) {
+    for (const atlas of allAtlases) {
       const url = `./lightmaps/${pass}/${atlas}.webp`;
       jobs.push(
         new Promise((resolve, reject) => {
@@ -540,7 +541,7 @@ async function loadInteractiveLightmaps(onProgressFraction) {
   await Promise.all(jobs);
 
   const atlasMaterials = {};
-  for (const atlas of atlases) {
+  for (const atlas of allAtlases) {
     atlasMaterials[atlas] = createAdditiveLightmapMaterial(atlasTextures[atlas], maxRad);
   }
   return atlasMaterials;
@@ -552,6 +553,7 @@ function prepareLoadedScene(gltf, interactiveMaterials) {
   const inspectables = [];
   const chairs = [];
   const frostedGlassMeshes = [];
+  const wallsFloorMeshes = [];
   let meshIndex = 0;
 
   root.traverse((obj) => {
@@ -566,6 +568,9 @@ function prepareLoadedScene(gltf, interactiveMaterials) {
       const atlasKey = matName.replace(/^Mat_Baked_/, '');
       if (interactiveMaterials && interactiveMaterials[atlasKey]) {
         bakedMat = interactiveMaterials[atlasKey];
+        if (atlasKey === 'Atlas_WallsFloor') {
+          wallsFloorMeshes.push(obj);
+        }
       } else {
         const bakedTex = mat.emissiveMap || mat.map;
         if (bakedTex) {
@@ -640,7 +645,7 @@ function prepareLoadedScene(gltf, interactiveMaterials) {
     }
   });
 
-  return { root, meshes, inspectables, chairs, frostedGlassMeshes };
+  return { root, meshes, inspectables, chairs, frostedGlassMeshes, wallsFloorMeshes, interactiveMaterials };
 }
 
 function updateBrandMetaAndLightsUI() {
@@ -924,6 +929,18 @@ function applyCoCreateChairVisibility() {
   for (const mesh of currentSceneEntry.meshes) {
     if ((mesh.name || '').startsWith('Chair_')) {
       mesh.visible = !cocreate.active;
+    }
+  }
+  const im = currentSceneEntry.interactiveMaterials;
+  if (im && im.Atlas_WallsFloor && im.Atlas_WallsFloor_noc && currentSceneEntry.wallsFloorMeshes) {
+    const floorMat = cocreate.active ? im.Atlas_WallsFloor_noc : im.Atlas_WallsFloor;
+    for (const mesh of currentSceneEntry.wallsFloorMeshes) {
+      if (mesh.userData.materials) {
+        mesh.userData.materials.baked = floorMat;
+        if (nav.renderMode === 'baked') {
+          mesh.material = floorMat;
+        }
+      }
     }
   }
 }

@@ -500,14 +500,36 @@ def main():
         for d in prefs.devices:
             d.use = (d.type == 'OPTIX')
 
-        scene.cycles.samples = 64
+        scene.cycles.samples = 192
         scene.cycles.use_adaptive_sampling = True
-        scene.cycles.adaptive_threshold = 0.025
+        scene.cycles.adaptive_min_samples = 32
+        scene.cycles.adaptive_threshold = 0.01
         scene.cycles.use_denoising = True
         try:
-            scene.cycles.denoiser = 'OPTIX'
-        except Exception:
             scene.cycles.denoiser = 'OPENIMAGEDENOISE'
+        except Exception:
+            scene.cycles.denoiser = 'OPTIX'
+        if hasattr(scene.cycles, 'denoising_input_passes'):
+            try:
+                scene.cycles.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
+            except Exception:
+                pass
+        if hasattr(scene.cycles, 'denoising_prefilter'):
+            try:
+                scene.cycles.denoising_prefilter = 'ACCURATE'
+            except Exception:
+                pass
+        if hasattr(scene.cycles, 'denoising_use_gpu'):
+            try:
+                scene.cycles.denoising_use_gpu = True
+            except Exception:
+                pass
+        log(
+            f"Denoiser={scene.cycles.denoiser}, "
+            f"passes={getattr(scene.cycles, 'denoising_input_passes', 'n/a')}, "
+            f"prefilter={getattr(scene.cycles, 'denoising_prefilter', 'n/a')}, "
+            f"use_gpu={getattr(scene.cycles, 'denoising_use_gpu', 'n/a')}"
+        )
         scene.cycles.max_bounces = 8
         scene.cycles.diffuse_bounces = 4
         scene.cycles.glossy_bounces = 4
@@ -540,6 +562,12 @@ def main():
         for gname, gobjs in groups.items():
             if not gobjs:
                 continue
+            if gname.startswith("Atlas_Chairs_"):
+                scene.cycles.samples = 128
+                scene.cycles.adaptive_threshold = 0.012
+            else:
+                scene.cycles.samples = 192
+                scene.cycles.adaptive_threshold = 0.01
             baked_paths[gname] = bake_group_combined(gname, gobjs, atlas_res[gname])
 
         for gname, gobjs in groups.items():
@@ -572,6 +600,8 @@ def main():
             export_format='GLB',
             export_image_format='WEBP',
             export_image_quality=90,
+            export_draco_mesh_compression_enable=True,
+            export_draco_mesh_compression_level=6,
             export_texcoords=True,
             export_normals=True,
             export_materials='EXPORT',

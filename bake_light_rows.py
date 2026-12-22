@@ -134,7 +134,7 @@ def save_linear_webp(img_hdr, out_path, res):
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     scene.render.image_settings.file_format = 'WEBP'
     scene.render.image_settings.color_mode = 'RGB'
-    scene.render.image_settings.quality = 88
+    scene.render.image_settings.quality = 95
     img_out.save_render(filepath=out_path, scene=scene)
     bpy.data.images.remove(img_out)
 
@@ -148,13 +148,17 @@ def save_linear_webp(img_hdr, out_path, res):
     vs.gamma = prev_gam
 
 
-def bake_pass_atlas(pass_name, group_name, objs, res):
+def bake_pass_atlas(pass_name, group_name, objs, res, out_name=None, samples=192, threshold=0.01):
     """Bake one additive linear light pass for one atlas group and write WebP."""
     t0 = time.time()
-    proxy_obj, group_mats = _create_bake_proxy(f"{pass_name}_{group_name}", objs)
+    save_name = out_name or group_name
+    scene = bpy.context.scene
+    scene.cycles.samples = samples
+    scene.cycles.adaptive_threshold = threshold
+    proxy_obj, group_mats = _create_bake_proxy(f"{pass_name}_{save_name}", objs)
 
     img_hdr = bpy.data.images.new(
-        name=f"_HDR_{pass_name}_{group_name}",
+        name=f"_HDR_{pass_name}_{save_name}",
         width=res,
         height=res,
         alpha=False,
@@ -206,11 +210,11 @@ def bake_pass_atlas(pass_name, group_name, objs, res):
     for nt, tex_n in temp_nodes:
         nt.nodes.remove(tex_n)
 
-    out_webp = os.path.join(LIGHTMAPS_DIR, pass_name, f"{group_name}.webp")
+    out_webp = os.path.join(LIGHTMAPS_DIR, pass_name, f"{save_name}.webp")
     save_linear_webp(img_hdr, out_webp, res)
     bpy.data.images.remove(img_hdr)
 
-    log(f"    [{pass_name}] {group_name} ({res}x{res}) in {time.time() - t0:.1f}s")
+    log(f"    [{pass_name}] {save_name} ({res}x{res}, {samples} spp) in {time.time() - t0:.1f}s")
 
 
 def make_placeholder_baked_material(group_name):
@@ -252,11 +256,33 @@ def main():
             d.use = (d.type == 'OPTIX')
 
         scene.cycles.use_adaptive_sampling = True
+        scene.cycles.adaptive_min_samples = 32
         scene.cycles.use_denoising = True
         try:
-            scene.cycles.denoiser = 'OPTIX'
-        except Exception:
             scene.cycles.denoiser = 'OPENIMAGEDENOISE'
+        except Exception:
+            scene.cycles.denoiser = 'OPTIX'
+        if hasattr(scene.cycles, 'denoising_input_passes'):
+            try:
+                scene.cycles.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
+            except Exception:
+                pass
+        if hasattr(scene.cycles, 'denoising_prefilter'):
+            try:
+                scene.cycles.denoising_prefilter = 'ACCURATE'
+            except Exception:
+                pass
+        if hasattr(scene.cycles, 'denoising_use_gpu'):
+            try:
+                scene.cycles.denoising_use_gpu = True
+            except Exception:
+                pass
+        log(
+            f"Denoiser={scene.cycles.denoiser}, "
+            f"passes={getattr(scene.cycles, 'denoising_input_passes', 'n/a')}, "
+            f"prefilter={getattr(scene.cycles, 'denoising_prefilter', 'n/a')}, "
+            f"use_gpu={getattr(scene.cycles, 'denoising_use_gpu', 'n/a')}"
+        )
         scene.cycles.max_bounces = 8
         scene.cycles.diffuse_bounces = 4
         scene.cycles.glossy_bounces = 4
@@ -293,50 +319,54 @@ def main():
                             break
         log(f"Indexed {len(troffer_tube_slot)} troffer tube slots across 4 rows.")
 
-        # ------------------------------------------------------------------
-        # 1. Save 3 new unbaked .blend lighting presets
-        # ------------------------------------------------------------------
-        blend_presets = [
-            ("Classroom MW 550_slides_rows12_off.blend", {3, 4}),
-            ("Classroom MW 550_slides_rows123_off.blend", {4}),
-            ("Classroom MW 550_slides_projector_only.blend", set()),
-        ]
-        for bname, rows in blend_presets:
-            set_lighting_state(rows, True, mat_on, mat_off, troffer_tube_slot)
-            out_b = os.path.join(PROJECT_DIR, bname)
-            bpy.ops.file.pack_all()
-            bpy.ops.wm.save_as_mainfile(filepath=out_b)
-            log(f"Saved preset blend: {bname}")
+        with_stills = "--with-stills" in sys.argv
+        if with_stills:
+            # ------------------------------------------------------------------
+            # 1. Save 3 new unbaked .blend lighting presets
+            # ------------------------------------------------------------------
+            blend_presets = [
+                ("Classroom MW 550_slides_rows12_off.blend", {3, 4}),
+                ("Classroom MW 550_slides_rows123_off.blend", {4}),
+                ("Classroom MW 550_slides_projector_only.blend", set()),
+            ]
+            for bname, rows in blend_presets:
+                set_lighting_state(rows, True, mat_on, mat_off, troffer_tube_slot)
+                out_b = os.path.join(PROJECT_DIR, bname)
+                bpy.ops.file.pack_all()
+                bpy.ops.wm.save_as_mainfile(filepath=out_b)
+                log(f"Saved preset blend: {bname}")
 
-        # ------------------------------------------------------------------
-        # 2. Render 5 Cycles reference PNGs (1280x720, 96 samples)
-        # ------------------------------------------------------------------
-        os.makedirs(RENDERS_DIR, exist_ok=True)
-        cam = bpy.data.objects.get("Cam_01_BackLeft_To_Front")
-        if cam:
-            scene.camera = cam
-        scene.render.resolution_x = 1280
-        scene.render.resolution_y = 720
-        scene.render.resolution_percentage = 100
-        scene.render.image_settings.file_format = 'PNG'
-        scene.render.image_settings.color_mode = 'RGB'
-        scene.cycles.samples = 96
-        scene.cycles.adaptive_threshold = 0.02
+            # ------------------------------------------------------------------
+            # 2. Render 5 Cycles reference PNGs (1280x720, 96 samples)
+            # ------------------------------------------------------------------
+            os.makedirs(RENDERS_DIR, exist_ok=True)
+            cam = bpy.data.objects.get("Cam_01_BackLeft_To_Front")
+            if cam:
+                scene.camera = cam
+            scene.render.resolution_x = 1280
+            scene.render.resolution_y = 720
+            scene.render.resolution_percentage = 100
+            scene.render.image_settings.file_format = 'PNG'
+            scene.render.image_settings.color_mode = 'RGB'
+            scene.cycles.samples = 96
+            scene.cycles.adaptive_threshold = 0.02
 
-        render_states = [
-            ("01_all_rows_on.png", {1, 2, 3, 4}),
-            ("02_row1_off.png", {2, 3, 4}),
-            ("03_rows12_off.png", {3, 4}),
-            ("04_rows123_off.png", {4}),
-            ("05_projector_only.png", set()),
-        ]
-        for rname, rows in render_states:
-            t_r = time.time()
-            set_lighting_state(rows, True, mat_on, mat_off, troffer_tube_slot)
-            rpath = os.path.join(RENDERS_DIR, rname)
-            scene.render.filepath = rpath
-            bpy.ops.render.render(write_still=True)
-            log(f"Rendered {rname} in {time.time() - t_r:.1f}s")
+            render_states = [
+                ("01_all_rows_on.png", {1, 2, 3, 4}),
+                ("02_row1_off.png", {2, 3, 4}),
+                ("03_rows12_off.png", {3, 4}),
+                ("04_rows123_off.png", {4}),
+                ("05_projector_only.png", set()),
+            ]
+            for rname, rows in render_states:
+                t_r = time.time()
+                set_lighting_state(rows, True, mat_on, mat_off, troffer_tube_slot)
+                rpath = os.path.join(RENDERS_DIR, rname)
+                scene.render.filepath = rpath
+                bpy.ops.render.render(write_still=True)
+                log(f"Rendered {rname} in {time.time() - t_r:.1f}s")
+        else:
+            log("Skipping preset blends & reference PNG stills (pass --with-stills to regenerate).")
 
         # ------------------------------------------------------------------
         # 3. Unwrap all 7 atlases ONCE so all 5 additive passes share exact UVs
@@ -353,11 +383,8 @@ def main():
         })
 
         # ------------------------------------------------------------------
-        # 4. Bake 5 additive linear lightmap passes (48 samples, OptiX denoised)
+        # 4. Bake 5 additive linear lightmap passes (high-sample OIDN) + chair-free floor
         # ------------------------------------------------------------------
-        scene.cycles.samples = 48
-        scene.cycles.adaptive_threshold = 0.03
-
         atlas_res = {
             "Atlas_WallsFloor": 2048,
             "Atlas_Displays": 2048,
@@ -366,6 +393,15 @@ def main():
             "Atlas_Chairs_A": 1536,
             "Atlas_Chairs_B": 1536,
             "Atlas_Chairs_C": 1536,
+        }
+        atlas_samples = {
+            "Atlas_WallsFloor": (192, 0.01),
+            "Atlas_Displays": (192, 0.01),
+            "Atlas_Ceiling": (192, 0.01),
+            "Atlas_Furniture": (192, 0.01),
+            "Atlas_Chairs_A": (128, 0.012),
+            "Atlas_Chairs_B": (128, 0.012),
+            "Atlas_Chairs_C": (128, 0.012),
         }
         bake_passes = [
             ("base", set(), True),
@@ -381,8 +417,28 @@ def main():
             for gname, gobjs in groups.items():
                 if not gobjs:
                     continue
-                bake_pass_atlas(pass_name, gname, gobjs, atlas_res[gname])
+                spp, thr = atlas_samples[gname]
+                bake_pass_atlas(pass_name, gname, gobjs, atlas_res[gname], samples=spp, threshold=thr)
             log(f"  Pass [{pass_name}] complete in {time.time() - t_p:.1f}s")
+
+        # Bake spotless chair-free Atlas_WallsFloor_noc for Co-creation Mode
+        chair_objs = [o for o in bpy.data.objects if o.type == 'MESH' and o.name.startswith('Chair_')]
+        log(f"Hiding {len(chair_objs)} Chair_* objects to bake chair-free Atlas_WallsFloor_noc...")
+        for ch in chair_objs:
+            ch.hide_render = True
+        for pass_name, rows, base_on in bake_passes:
+            set_lighting_state(rows, base_on, mat_on, mat_off, troffer_tube_slot)
+            bake_pass_atlas(
+                pass_name,
+                "Atlas_WallsFloor",
+                groups["Atlas_WallsFloor"],
+                atlas_res["Atlas_WallsFloor"],
+                out_name="Atlas_WallsFloor_noc",
+                samples=192,
+                threshold=0.01,
+            )
+        for ch in chair_objs:
+            ch.hide_render = False
 
         # Write lightmap manifest JSON for Three.js
         os.makedirs(LIGHTMAPS_DIR, exist_ok=True)
@@ -393,6 +449,7 @@ def main():
             "exposure": EXPOSURE,
             "passes": ["base", "row1", "row2", "row3", "row4"],
             "atlases": list(atlas_res.keys()),
+            "coCreateFloorAtlas": "Atlas_WallsFloor_noc",
         }
         with open(manifest_path, "w", encoding="utf-8") as mf:
             json.dump(manifest, mf, indent=2)

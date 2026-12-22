@@ -17,5 +17,6 @@
     "Atlas_Chairs_A",
     "Atlas_Chairs_B",
     "Atlas_Chairs_C"
-  ]
+  ],
+  "coCreateFloorAtlas": "Atlas_WallsFloor_noc"
 }
