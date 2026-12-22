@@ -1,0 +1,22 @@
+{
+  "maxRad": 6.0,
+  "gamma": 2.2,
+  "exposure": -0.02,
+  "passes": [
+    "base",
+    "row1",
+    "row2",
+    "row3",
+    "row4"
+  ],
+  "atlases": [
+    "Atlas_WallsFloor",
+    "Atlas_Displays",
+    "Atlas_Ceiling",
+    "Atlas_Furniture",
+    "Atlas_Chairs_A",
+    "Atlas_Chairs_B",
+    "Atlas_Chairs_C"
+  ],
+  "coCreateFloorAtlas": "Atlas_WallsFloor_noc"
+}
